@@ -431,6 +431,16 @@ class TestGenerateOptionsAudio(unittest.TestCase):
 
         return options['audio']
 
+    def _postopts(self, settings, audio_stream):
+        mp, _ = make_processor(settings)
+        info = make_media_info(make_video_stream(), audio_stream)
+
+        with patch.object(mp, 'getLoudNormFilter', return_value=FAKE_LOUDNORM_FILTER):
+            with patch('resources.mediaprocessor.time.strftime', return_value='2608161234'):
+                _, _, postopts, _, _ = mp.generateOptions('/tmp/test.mkv', info=info)
+
+        return postopts
+
     # ------------------------------------------------------------------
     # Surround → stereo UA with compression + loudnorm
     # ------------------------------------------------------------------
@@ -506,6 +516,27 @@ class TestGenerateOptionsAudio(unittest.TestCase):
         meta = ua_tracks[0].get('metadata', {})
         self.assertEqual(meta.get('COMPAND'), '1')
         self.assertEqual(meta.get('LOUDNORM'), '1')
+
+    def test_file_metadata_records_applied_filters(self):
+        settings = make_settings(acompression=True, loudnorm=True)
+        postopts = self._postopts(settings, make_audio_stream(codec='dts', channels=6))
+
+        self.assertIn(
+            'LOUDNORM_2608161234_APP=Sickbeard MP4 Automator',
+            postopts
+        )
+        self.assertIn(
+            'LOUDNORM_2608161234_VALUES=I: -16.0, TP: -1.5, LRA: 11.0',
+            postopts
+        )
+        self.assertIn(
+            'COMPRESSION_2608161234_APP=Sickbeard MP4 Automator',
+            postopts
+        )
+        self.assertIn(
+            'COMPRESSION_2608161234_VALUES=%s' % FAKE_COMPAND_FILTER,
+            postopts
+        )
 
     # ------------------------------------------------------------------
     # Main (non-UA) track metadata

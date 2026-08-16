@@ -1001,6 +1001,8 @@ class MediaProcessor:
         blocked_audio_dispositions = []
         acombinations = self.mapStreamCombinations(info.audio)
         allowua = any(self.settings.ua)
+        compression_metadata_applied = False
+        loudnorm_metadata_applied = False
 
         self.settings.ua = self.ffprobeSafeCodecs(self.settings.ua)
         self.log.debug("Pool universal audio codecs is %s." % (self.settings.ua))
@@ -1065,11 +1067,13 @@ class MediaProcessor:
 
                 if self.settings.acompression:
                     ua_filter = '%s,%s' % (ua_filter, self.settings.acompression_filter) if ua_filter else self.settings.acompression_filter
+                    compression_metadata_applied = True
                     self.log.info("Compression filter applied to UA audio from source stream %d [Audio.Compression]." % a.index)
 
                 if self.settings.loudnorm:
                     ua_loudnorm_filter = self.getLoudNormFilter(inputfile, audio_stream_index, pre_filter=ua_filter)
                     ua_filter = '%s,%s' % (ua_filter, ua_loudnorm_filter) if ua_filter else ua_loudnorm_filter
+                    loudnorm_metadata_applied = True
                     self.log.info("Loudnorm filter applied to UA audio from source stream %d: %s [Audio.Loudnorm]." % (a.index, ua_loudnorm_filter))
 
                 self.log.debug("Audio codec: %s." % self.settings.ua[0])
@@ -1211,9 +1215,11 @@ class MediaProcessor:
 
             # Audio compression (compand) — skip if already compressed
             compression_applied = False
+            already_compressed = False
             if self.settings.acompression and not (self.settings.audio_atmos_force_copy and self.isAudioStreamAtmos(a)):
                 if self.isAudioCompressedProcessed(a):
                     self.log.info("Audio stream %d already compressed, skipping compression [Audio.Compression]." % a.index)
+                    already_compressed = True
                 else:
                     if acodec == 'copy':
                         self.log.debug("Compression enabled, forcing audio stream %d to encode [Audio.Compression]." % a.index)
@@ -1221,6 +1227,7 @@ class MediaProcessor:
                         adebug += ".compression"
                     afilter = '%s,%s' % (afilter, self.settings.acompression_filter) if afilter else self.settings.acompression_filter
                     compression_applied = True
+                    compression_metadata_applied = True
                     self.log.info("Compression filter applied to audio stream %d [Audio.Compression]." % a.index)
 
             # Loudnorm normalization — re-normalizing with same values is idempotent, so no skip check.
@@ -1234,6 +1241,7 @@ class MediaProcessor:
                 loudnorm_filter = self.getLoudNormFilter(inputfile, audio_stream_index, pre_filter=afilter)
                 afilter = '%s,%s' % (afilter, loudnorm_filter) if afilter else loudnorm_filter
                 loudnorm_applied = True
+                loudnorm_metadata_applied = True
                 self.log.info("Loudnorm filter applied to audio stream %d: %s [Audio.Loudnorm]." % (a.index, loudnorm_filter))
 
             self.log.debug("Audio codec: %s." % acodec)
@@ -1565,6 +1573,26 @@ class MediaProcessor:
 
         preopts = []
         postopts = ['-threads', str(self.settings.threads), '-metadata:g', 'encoding_tool=SMA'] + metadata_map
+
+        filter_metadata_timestamp = time.strftime('%y%m%d%H%M')
+        if loudnorm_metadata_applied:
+            loudnorm_key = 'LOUDNORM_%s' % filter_metadata_timestamp
+            loudnorm_values = 'I: %s, TP: %s, LRA: %s' % (
+                self.settings.loudnorm_i,
+                self.settings.loudnorm_tp,
+                self.settings.loudnorm_lra
+            )
+            postopts.extend([
+                '-metadata:g', '%s_APP=Sickbeard MP4 Automator' % loudnorm_key,
+                '-metadata:g', '%s_VALUES=%s' % (loudnorm_key, loudnorm_values)
+            ])
+
+        if compression_metadata_applied:
+            compression_key = 'COMPRESSION_%s' % filter_metadata_timestamp
+            postopts.extend([
+                '-metadata:g', '%s_APP=Sickbeard MP4 Automator' % compression_key,
+                '-metadata:g', '%s_VALUES=%s' % (compression_key, self.settings.acompression_filter)
+            ])
 
         # FFMPEG allows TrueHD experimental
         if options.get('format') in ['mp4'] and any(a for a in options['audio'] if self.getCodecFromOptions(a, info) == 'truehd'):
