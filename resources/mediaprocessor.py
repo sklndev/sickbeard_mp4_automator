@@ -401,6 +401,47 @@ class MediaProcessor:
         title = metadata.get('title', '').lower()
         return 'comp' in title
 
+    def isTelecine(self, inputfile, info):
+        """
+        Detect 3:2 pulldown (24p carried in 29.97fps) by sampling the source.
+        After field matching, telecined video shows a repeated field every 5th frame.
+        A sample matches when that cadence is present, the file matches when most samples do.
+        """
+        fps = info.video.fps
+        if not fps or abs(fps - 29.97) > 0.05:
+            self.log.debug("Telecine check skipped, source is %s fps [video-telecine-detection]." % fps)
+            return False
+
+        duration = info.format.duration or 0
+        positions = [duration * x for x in (0.15, 0.3, 0.5, 0.7, 0.85)] if duration > 60 else [0]
+        matches = 0
+        for position in positions:
+            cmd = [self.settings.ffmpeg, '-hide_banner', '-nostats', '-ss', '%.2f' % position, '-i', inputfile,
+                   '-map', '0:%d' % info.video.index, '-frames:v', '300', '-an', '-sn',
+                   '-vf', 'fieldmatch=order=tff:combmatch=full,idet,metadata=mode=print:key=lavfi.idet.repeated.current_frame:file=-',
+                   '-f', 'null', '-']
+            try:
+                proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            except Exception:
+                self.log.exception("Telecine detection subprocess failed.")
+                return False
+            if proc.returncode != 0:
+                self.log.error("Telecine detection returned exit code %d." % proc.returncode)
+                return False
+
+            flags = re.findall(r"lavfi\.idet\.repeated\.current_frame=(\w+)", proc.stdout.decode('utf-8', errors='replace'))
+            repeats = [i for i, flag in enumerate(flags) if flag != 'neither']
+            ratio = len(repeats) / len(flags) if flags else 0
+            gaps = [b - a for a, b in zip(repeats, repeats[1:])]
+            cadence = gaps.count(5) / len(gaps) if gaps else 0
+            matched = 0.15 <= ratio <= 0.25 and cadence >= 0.7
+            matches += matched
+            self.log.debug("Telecine sample at %.0fs: repeated %.2f, cadence %.2f, match %s." % (position, ratio, cadence, matched))
+
+        telecine = matches * 2 > len(positions)
+        self.log.info("Telecine %s, %d of %d samples matched [video-telecine-detection]." % ("detected" if telecine else "not detected", matches, len(positions)))
+        return telecine
+
     def getLoudNormValues(self, inputfile, audio_index, pre_filter=None):
         cache_key = (inputfile, audio_index, pre_filter)
         if cache_key in self._loudnorm_cache:
@@ -479,7 +520,7 @@ class MediaProcessor:
                 return (
                     'loudnorm=I=%s:TP=%s:LRA=%s'
                     ':measured_I=%s:measured_TP=%s:measured_LRA=%s:measured_thresh=%s'
-                    ':offset=%s:linear=true' % (
+                    ':offset=%s:linear=true,aresample=48000' % (
                         i, tp, lra,
                         values.get('input_i', '-70'),
                         values.get('input_tp', '-9'),
@@ -490,7 +531,7 @@ class MediaProcessor:
                 )
             self.log.warning("Loudnorm first pass failed for audio stream %d, falling back to single-pass dynamic normalization." % audio_index)
 
-        return 'loudnorm=I=%s:TP=%s:LRA=%s:linear=false' % (i, tp, lra)
+        return 'loudnorm=I=%s:TP=%s:LRA=%s:linear=false,aresample=48000' % (i, tp, lra)
 
     # Determine if a file can be read by FFPROBE and is a subtitle only
     def isValidSubtitleSource(self, inputfile):
@@ -1003,6 +1044,7 @@ class MediaProcessor:
         allowua = any(self.settings.ua)
         compression_metadata_applied = False
         loudnorm_metadata_applied = False
+        downmix_metadata_values = {}
 
         self.settings.ua = self.ffprobeSafeCodecs(self.settings.ua)
         self.log.debug("Pool universal audio codecs is %s." % (self.settings.ua))
@@ -1054,6 +1096,7 @@ class MediaProcessor:
                 ua_afilterchannel = self.settings.afilterchannels.get(a.audio_channels, {}).get(2)
                 if ua_afilterchannel:
                     ua_filter = "%s,%s" % (ua_filter, ua_afilterchannel) if ua_filter else ua_afilterchannel
+                    downmix_metadata_values[2] = ua_afilterchannel
                     self.log.debug("Found an audio filter for converting from %d channels to %d channels. Applying filter %s to UA." % ((a.audio_channels, 2, ua_afilterchannel)))
 
                 # Bitrate calculations/overrides
@@ -1186,6 +1229,7 @@ class MediaProcessor:
                 afilterchannel = self.settings.afilterchannels.get(a.audio_channels, {}).get(audio_channels)
                 if afilterchannel:
                     afilter = "%s,%s" % (afilter, afilterchannel) if afilter else afilterchannel
+                    downmix_metadata_values[audio_channels] = afilterchannel
                     self.log.debug("Found an audio filter for converting from %d channels to %d channels. Applying filter %s." % (a.audio_channels, audio_channels, afilterchannel))
 
                 # Sample rates
@@ -1522,6 +1566,13 @@ class MediaProcessor:
             self.log.debug("Setting video filter to burn subtitle filter %s." % video_settings['filter'])
             video_settings['debug'] += ".burn-subtitles"
 
+        # Inverse telecine, only when the video is already being re-encoded. Goes first so it runs before any other filter.
+        if (self.settings.telecine_detection and self.settings.telecine_filter and not hdrInput
+                and video_settings['codec'] != 'copy' and self.isTelecine(inputfile, info)):
+            video_settings['filter'] = ",".join(x for x in [self.settings.telecine_filter, video_settings.get('filter')] if x)
+            video_settings['debug'] += ".telecine"
+            self.log.info("Telecine filter added, video filter is now %s [video-telecine-filter]." % video_settings['filter'])
+
         # Sort Options
         try:
             subtitle_settings = self.sortStreams(
@@ -1592,6 +1643,13 @@ class MediaProcessor:
             postopts.extend([
                 '-metadata:g', '%s_APP=Sickbeard MP4 Automator' % compression_key,
                 '-metadata:g', '%s_VALUES=%s' % (compression_key, self.settings.acompression_filter)
+            ])
+
+        for channels, filter_value in downmix_metadata_values.items():
+            downmix_key = 'DOWNMIX_%s_%s' % (channels, filter_metadata_timestamp)
+            postopts.extend([
+                '-metadata:g', '%s_APP=Sickbeard MP4 Automator' % downmix_key,
+                '-metadata:g', '%s_VALUES=%s' % (downmix_key, filter_value)
             ])
 
         # FFMPEG allows TrueHD experimental

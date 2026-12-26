@@ -133,6 +133,8 @@ def make_settings(**overrides):
         vcrf_profiles=[],
         vfilter=None,
         vforcefilter=False,
+        telecine_detection=False,
+        telecine_filter='',
         vprofile=[],
         preset=None,
         codec_params=None,
@@ -535,6 +537,24 @@ class TestGenerateOptionsAudio(unittest.TestCase):
         )
         self.assertIn(
             'COMPRESSION_2608161234_VALUES=%s' % FAKE_COMPAND_FILTER,
+            postopts
+        )
+
+    def test_file_metadata_records_downmix_filter(self):
+        downmix_filter = 'pan=stereo|FL=0.5*FC|FR=0.5*FC'
+        settings = make_settings(
+            ua=[],
+            maxchannels=2,
+            afilterchannels={6: {2: downmix_filter}}
+        )
+        postopts = self._postopts(settings, make_audio_stream(codec='dts', channels=6))
+
+        self.assertIn(
+            'DOWNMIX_2_2608161234_APP=Sickbeard MP4 Automator',
+            postopts
+        )
+        self.assertIn(
+            'DOWNMIX_2_2608161234_VALUES=%s' % downmix_filter,
             postopts
         )
 

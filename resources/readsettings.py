@@ -154,6 +154,8 @@ class ReadSettings:
             'prioritize-source-pix-fmt': True,
             'filter': '',
             'force-filter': False,
+            'telecine-detection': False,
+            'telecine-filter': 'fieldmatch=order=tff:combmatch=full,bwdif=mode=send_frame:deint=interlaced,decimate',
         },
         'HDR': {
             'codec': '',
@@ -606,6 +608,8 @@ class ReadSettings:
         self.dynamic_params = config.getboolean(section, 'dynamic-parameters')
         self.vfilter = config.get(section, 'filter')
         self.vforcefilter = config.getboolean(section, 'force-filter')
+        self.telecine_detection = config.getboolean(section, 'telecine-detection')
+        self.telecine_filter = config.get(section, 'telecine-filter')
         self.vwidth = config.getint(section, "max-width")
         self.video_level = config.getfloat(section, "max-level")
         self.vprofile = config.getlist(section, "profile")
