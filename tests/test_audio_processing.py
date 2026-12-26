@@ -604,17 +604,14 @@ class TestGenerateOptionsAudio(unittest.TestCase):
         self.assertIn(FAKE_LOUDNORM_FILTER,
                       main_tracks[0].get('filter', ''))
 
-    def test_already_compressed_stream_no_compand_metadata_tag(self):
-        """COMPAND=1 tag must not be set again if compression was skipped."""
+    def test_already_compressed_stream_preserves_compand_tag(self):
+        """COMPAND=1 must be written explicitly so the tag survives re-encoding."""
         settings = make_settings(acompression=True, loudnorm=False, ua=['aac'])
         audio = make_audio_stream(codec='dts', channels=6,
                                   metadata={'compand': '1'})
         result = self._run(settings, audio)
         main_tracks = [a for a in result if 'universal-audio' not in a.get('debug', '')]
-        # The output metadata dict should not include COMPAND (it's already on the stream)
-        self.assertNotEqual(
-            main_tracks[0].get('metadata', {}).get('COMPAND'), '1',
-        )
+        self.assertEqual(main_tracks[0].get('metadata', {}).get('COMPAND'), '1')
 
     # ------------------------------------------------------------------
     # Normalization always runs (idempotent)
@@ -686,6 +683,171 @@ class TestGenerateOptionsAudio(unittest.TestCase):
         result = self._run(settings, audio)
         ua_tracks = [a for a in result if 'universal-audio' in a.get('debug', '')]
         self.assertIsNone(ua_tracks[0].get('metadata'))
+
+    # ------------------------------------------------------------------
+    # UA double-compression guard
+    # ------------------------------------------------------------------
+
+    def test_ua_skips_compand_filter_when_source_already_compressed(self):
+        """UA must not apply compand when source stream is already compressed."""
+        settings = make_settings(ua=['aac'], acompression=True, loudnorm=False)
+        audio = make_audio_stream(codec='dts', channels=6,
+                                  metadata={'compand': '1'})
+        result = self._run(settings, audio)
+        ua_tracks = [a for a in result if 'universal-audio' in a.get('debug', '')]
+        self.assertNotIn(FAKE_COMPAND_FILTER,
+                         ua_tracks[0].get('filter') or '')
+
+    def test_ua_preserves_compand_tag_when_source_already_compressed(self):
+        """UA must still carry COMPAND=1 when compression is skipped for already-compressed source."""
+        settings = make_settings(ua=['aac'], acompression=True, loudnorm=False)
+        audio = make_audio_stream(codec='dts', channels=6,
+                                  metadata={'compand': '1'})
+        result = self._run(settings, audio)
+        ua_tracks = [a for a in result if 'universal-audio' in a.get('debug', '')]
+        self.assertEqual(ua_tracks[0].get('metadata', {}).get('COMPAND'), '1')
+
+    def test_ua_still_applies_loudnorm_when_source_already_compressed(self):
+        """UA loudnorm must run even when UA compression is skipped."""
+        settings = make_settings(ua=['aac'], acompression=True, loudnorm=True)
+        audio = make_audio_stream(codec='dts', channels=6,
+                                  metadata={'compand': '1'})
+        result = self._run(settings, audio)
+        ua_tracks = [a for a in result if 'universal-audio' in a.get('debug', '')]
+        self.assertIn(FAKE_LOUDNORM_FILTER,
+                      ua_tracks[0].get('filter', ''))
+
+
+# ---------------------------------------------------------------------------
+# Tests: telecine detection
+# ---------------------------------------------------------------------------
+
+def _idet_output(flags):
+    return ''.join('frame:%d pts:%d\nlavfi.idet.repeated.current_frame=%s\n' % (i, i, f)
+                   for i, f in enumerate(flags)).encode('utf-8')
+
+
+TELECINE_FLAGS = (['bottom'] + ['neither'] * 4) * 60
+PROGRESSIVE_FLAGS = ['neither'] * 300
+IRREGULAR_FLAGS = (['bottom', 'top'] + ['neither'] * 8) * 30   # right ratio, wrong cadence
+
+
+def _video_info(fps, duration=1300.0):
+    return types.SimpleNamespace(video=types.SimpleNamespace(fps=fps, index=0),
+                                 format=types.SimpleNamespace(duration=duration))
+
+
+class TestIsTelecine(unittest.TestCase):
+
+    def setUp(self):
+        self.mp, _ = make_processor(make_settings())
+
+    def _detect(self, outputs, fps=29.97, duration=1300.0, returncode=0):
+        results = [types.SimpleNamespace(returncode=returncode, stdout=_idet_output(f)) for f in outputs]
+        with patch('resources.mediaprocessor.subprocess.run', side_effect=results) as run:
+            return self.mp.isTelecine('/tmp/test.mkv', _video_info(fps, duration)), run
+
+    def test_cadence_detected(self):
+        result, run = self._detect([TELECINE_FLAGS] * 5)
+        self.assertTrue(result)
+        self.assertEqual(run.call_count, 5)
+
+    def test_progressive_not_detected(self):
+        self.assertFalse(self._detect([PROGRESSIVE_FLAGS] * 5)[0])
+
+    def test_irregular_repeats_not_detected(self):
+        self.assertFalse(self._detect([IRREGULAR_FLAGS] * 5)[0])
+
+    def test_majority_of_samples_decides(self):
+        self.assertTrue(self._detect([TELECINE_FLAGS] * 3 + [PROGRESSIVE_FLAGS] * 2)[0])
+        self.assertFalse(self._detect([TELECINE_FLAGS] * 2 + [PROGRESSIVE_FLAGS] * 3)[0])
+
+    def test_short_clip_uses_one_sample(self):
+        result, run = self._detect([TELECINE_FLAGS], duration=30.0)
+        self.assertTrue(result)
+        self.assertEqual(run.call_count, 1)
+
+    def test_other_frame_rates_skipped(self):
+        for fps in (23.976, 25.0, 30.0, 59.94, None):
+            result, run = self._detect([], fps=fps)
+            self.assertFalse(result, fps)
+            run.assert_not_called()
+
+    def test_ffmpeg_failure_means_not_telecine(self):
+        self.assertFalse(self._detect([TELECINE_FLAGS], returncode=1)[0])
+
+
+class TestTelecineFilter(unittest.TestCase):
+
+    IVTC = 'fieldmatch,decimate'
+
+    def _video(self, telecine=True, **overrides):
+        settings = make_settings(**dict(dict(telecine_detection=True, telecine_filter=self.IVTC), **overrides))
+        mp, _ = make_processor(settings)
+        info = make_media_info(make_video_stream(), make_audio_stream())
+        with patch.object(mp, 'isTelecine', return_value=telecine) as detect:
+            options, _, _, _, _ = mp.generateOptions('/tmp/test.mkv', info=info)
+        return options['video'], detect
+
+    def test_added_when_transcoding(self):
+        video, _ = self._video(vcodec=['hevc'])
+        self.assertEqual(video['filter'], self.IVTC)
+
+    def test_runs_before_other_video_filters(self):
+        video, _ = self._video(vfilter='scale=1280:-2', vforcefilter=True)
+        self.assertEqual(video['filter'], self.IVTC + ',scale=1280:-2')
+
+    def test_copied_video_is_not_checked(self):
+        video, detect = self._video()
+        self.assertEqual(video['codec'], 'copy')
+        detect.assert_not_called()
+
+    def test_disabled(self):
+        video, detect = self._video(vcodec=['hevc'], telecine_detection=False)
+        self.assertFalse(video.get('filter'))
+        detect.assert_not_called()
+
+    def test_not_telecine_leaves_filter_alone(self):
+        video, _ = self._video(telecine=False, vcodec=['hevc'])
+        self.assertFalse(video.get('filter'))
+
+
+# ---------------------------------------------------------------------------
+# Tests: behaviour that must survive the merge
+# ---------------------------------------------------------------------------
+
+class TestLoudNormSampleRate(unittest.TestCase):
+
+    def setUp(self):
+        self.mp, _ = make_processor(make_settings(loudnorm=True))
+
+    def test_two_pass_resamples_to_48k(self):
+        with patch.object(self.mp, 'getLoudNormValues', return_value={'input_i': '-23'}):
+            self.assertTrue(self.mp.getLoudNormFilter('/tmp/test.mkv', 0).endswith(',aresample=48000'))
+
+    def test_single_pass_resamples_to_48k(self):
+        self.mp.settings.loudnorm_linear = False
+        self.assertTrue(self.mp.getLoudNormFilter('/tmp/test.mkv', 0).endswith(',aresample=48000'))
+
+
+class TestCompressionFileMetadata(unittest.TestCase):
+    """The merged Universal Audio branch keeps both the skip guard and the file-level history."""
+
+    def _postopts(self, **stream):
+        mp, _ = make_processor(make_settings(acompression=True))
+        info = make_media_info(make_video_stream(), make_audio_stream(channels=6, **stream))
+        options, _, postopts, _, _ = mp.generateOptions('/tmp/test.mkv', info=info)
+        return options['audio'], ' '.join(str(x) for x in postopts)
+
+    def test_recorded_when_applied(self):
+        _, postopts = self._postopts()
+        self.assertIn('COMPRESSION_', postopts)
+
+    def test_not_recorded_again_when_already_compressed(self):
+        audio, postopts = self._postopts(metadata={'compand': '1'})
+        self.assertNotIn('COMPRESSION_', postopts)
+        for track in audio:
+            self.assertNotIn(FAKE_COMPAND_FILTER, track.get('filter') or '')
 
 
 if __name__ == '__main__':

@@ -408,7 +408,7 @@ class MediaProcessor:
         A sample matches when that cadence is present, the file matches when most samples do.
         """
         fps = info.video.fps
-        if not fps or abs(fps - 29.97) > 0.05:
+        if not fps or abs(fps - 29.97) > 0.01:
             self.log.debug("Telecine check skipped, source is %s fps [video-telecine-detection]." % fps)
             return False
 
@@ -1109,9 +1109,12 @@ class MediaProcessor:
                         ua_bitrate = 2 * self.default_channel_bitrate
 
                 if self.settings.acompression:
-                    ua_filter = '%s,%s' % (ua_filter, self.settings.acompression_filter) if ua_filter else self.settings.acompression_filter
-                    compression_metadata_applied = True
-                    self.log.info("Compression filter applied to UA audio from source stream %d [Audio.Compression]." % a.index)
+                    if self.isAudioCompressedProcessed(a):
+                        self.log.info("UA audio from source stream %d already compressed, skipping compression [Audio.Compression]." % a.index)
+                    else:
+                        ua_filter = '%s,%s' % (ua_filter, self.settings.acompression_filter) if ua_filter else self.settings.acompression_filter
+                        compression_metadata_applied = True
+                        self.log.info("Compression filter applied to UA audio from source stream %d [Audio.Compression]." % a.index)
 
                 if self.settings.loudnorm:
                     ua_loudnorm_filter = self.getLoudNormFilter(inputfile, audio_stream_index, pre_filter=ua_filter)
@@ -1323,7 +1326,7 @@ class MediaProcessor:
             }
             audio_setting['title'] = self.audioStreamTitle(a, audio_setting, tagdata=tagdata)
             output_metadata = {}
-            if compression_applied:
+            if compression_applied or already_compressed:
                 output_metadata['COMPAND'] = '1'
             if loudnorm_applied:
                 output_metadata['LOUDNORM'] = '1'
