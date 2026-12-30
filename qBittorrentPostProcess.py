@@ -70,11 +70,15 @@ try:
         sys.exit(1)
 
     delete_dir = False
+    failed = False
+    imported = True
 
     host = getHost(settings.qBittorrent['host'], settings.qBittorrent['port'], settings.qBittorrent['ssl'])
 
     qb = Client(host)
-    qb.login(settings.qBittorrent['username'], settings.qBittorrent['password'])
+    # The library only accepts an 'Ok.' reply; an empty reply also means success (HTTP 204)
+    if qb.login(settings.qBittorrent['username'], settings.qBittorrent['password']) == '':
+        qb._is_authenticated = True
 
     if settings.qBittorrent['actionbefore']:
         if settings.qBittorrent['actionbefore'] == 'pause':  # currently only support pausing
@@ -116,8 +120,12 @@ try:
                     if not output:
                         log.error("No output file generated for single torrent download.")
                         sys.exit(1)
-                except:
+                except Exception:
                     log.exception("Error converting file %s." % inputfile)
+                    sys.exit(1)
+            else:
+                log.error("Not a valid source file %s, aborting." % inputfile)
+                sys.exit(1)
         else:
             log.debug("Processing multiple files.")
             ignore = []
@@ -133,7 +141,9 @@ try:
                                 ignore.append(output.get('output'))
                             else:
                                 log.error("Converting file failed %s." % inputfile)
-                        except:
+                                failed = True
+                        except Exception:
+                            failed = True
                             log.exception("Error converting file %s." % inputfile)
                     else:
                         log.debug("Ignoring file %s." % inputfile)
@@ -176,10 +186,10 @@ try:
         autoProcessTV.processEpisode(path, settings, pathMapping=path_mapping)
     elif settings.qBittorrent['sonarr'].startswith(label):
         log.info("Passing %s directory to Sonarr." % path)
-        sonarr.processEpisode(path, settings, pathMapping=path_mapping)
+        imported = sonarr.processEpisode(path, settings, importMode="Move", pathMapping=path_mapping, downloadClientId=torrent_hash.upper())
     elif settings.qBittorrent['radarr'].startswith(label):
         log.info("Passing %s directory to Radarr." % path)
-        radarr.processMovie(path, settings, pathMapping=path_mapping)
+        imported = radarr.processMovie(path, settings, importMode="Move", pathMapping=path_mapping)
     elif settings.qBittorrent['whisparr'].startswith(label):
         log.info("Passing %s directory to Whisparr." % path)
         whisparr.processMovie(path, settings, pathMapping=path_mapping)
@@ -190,6 +200,10 @@ try:
         log.info("Bypassing any further processing as per category.")
 
     # Run a qbittorrent action after conversion.
+    if failed or not imported:
+        log.error("Conversion or import failed, leaving the torrent and its files alone.")
+        sys.exit(1)
+
     if settings.qBittorrent['actionafter']:
         # currently only support resuming or deleting torrent
         if settings.qBittorrent['actionafter'] == 'resume':
