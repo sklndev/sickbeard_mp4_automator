@@ -213,6 +213,9 @@ class ReadSettings:
         'Audio.Compression': {
             'enabled': False,
             'filter': 'attacks=0:points=-80/-90|-45/-45|-27/-25|0/-7|20/-7',
+            'dialog-only': False,
+            'dialog-filter': 'acompressor=threshold=-24dB:ratio=2:attack=15:release=300:makeup=1.26',
+            'dialog-mix-filter': '',
         },
         'Audio.Loudnorm': {
             'enabled': False,
@@ -677,6 +680,9 @@ class ReadSettings:
         section = "Audio.Compression"
         self.acompression = config.getboolean(section, 'enabled')
         self.acompression_filter = config.get(section, 'filter')
+        self.dialog_compression = config.getboolean(section, 'dialog-only')
+        self.dialog_filter = config.get(section, 'dialog-filter')
+        self.dialog_mix_filter = config.get(section, 'dialog-mix-filter')
 
         # Audio Loudnorm
         section = "Audio.Loudnorm"

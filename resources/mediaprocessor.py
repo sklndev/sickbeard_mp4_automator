@@ -442,6 +442,23 @@ class MediaProcessor:
         self.log.info("Telecine %s, %d of %d samples matched [video-telecine-detection]." % ("detected" if telecine else "not detected", matches, len(positions)))
         return telecine
 
+    def dialogCompressionFilter(self, source_channels, output_channels):
+        """
+        Filter graph that compresses only the center channel of a surround source, ahead of the downmix.
+        Returns None when it does not apply, so the normal compression filter is used.
+        """
+        layouts = {6: ('5.1', ['FL', 'FR', 'FC', 'LFE', 'BL', 'BR']),
+                   8: ('7.1', ['FL', 'FR', 'FC', 'LFE', 'BL', 'BR', 'SL', 'SR'])}
+        if not (self.settings.dialog_compression and self.settings.dialog_filter and output_channels == 2 and source_channels in layouts):
+            return None
+
+        layout, names = layouts[source_channels]
+        pads = ''.join('[%s]' % n for n in names)
+        joined = ''.join('[c]' if n == 'FC' else '[%s]' % n for n in names)
+        mapping = '|'.join('%d.0-%s' % (i, n) for i, n in enumerate(names))
+        return 'aformat=channel_layouts=%s,channelsplit=channel_layout=%s%s;[FC]%s[c];%sjoin=inputs=%d:channel_layout=%s:map=%s' % (
+            layout, layout, pads, self.settings.dialog_filter, joined, len(names), layout, mapping)
+
     def getLoudNormValues(self, inputfile, audio_index, pre_filter=None):
         cache_key = (inputfile, audio_index, pre_filter)
         if cache_key in self._loudnorm_cache:
@@ -1045,6 +1062,7 @@ class MediaProcessor:
         compression_metadata_applied = False
         loudnorm_metadata_applied = False
         downmix_metadata_values = {}
+        compression_filter_used = self.settings.acompression_filter
 
         self.settings.ua = self.ffprobeSafeCodecs(self.settings.ua)
         self.log.debug("Pool universal audio codecs is %s." % (self.settings.ua))
@@ -1272,7 +1290,15 @@ class MediaProcessor:
                         self.log.debug("Compression enabled, forcing audio stream %d to encode [Audio.Compression]." % a.index)
                         acodec = self.settings.ua[0] if (ua and a.audio_channels <= 2) else self.settings.acodec[0]
                         adebug += ".compression"
-                    afilter = '%s,%s' % (afilter, self.settings.acompression_filter) if afilter else self.settings.acompression_filter
+                    dialog_filter = self.dialogCompressionFilter(a.audio_channels, audio_channels)
+                    if dialog_filter:
+                        afilter = ",".join(x for x in [dialog_filter, afilter, self.settings.dialog_mix_filter] if x)
+                        compression_filter_used = "dialog only: %s" % self.settings.dialog_filter
+                        if self.settings.dialog_mix_filter:
+                            compression_filter_used += ", mix: %s" % self.settings.dialog_mix_filter
+                        self.log.info("Compressing the center channel only of audio stream %d before downmix [Audio.Compression]." % a.index)
+                    else:
+                        afilter = '%s,%s' % (afilter, self.settings.acompression_filter) if afilter else self.settings.acompression_filter
                     compression_applied = True
                     compression_metadata_applied = True
                     self.log.info("Compression filter applied to audio stream %d [Audio.Compression]." % a.index)
@@ -1645,7 +1671,7 @@ class MediaProcessor:
             compression_key = 'COMPRESSION_%s' % filter_metadata_timestamp
             postopts.extend([
                 '-metadata:g', '%s_APP=Sickbeard MP4 Automator' % compression_key,
-                '-metadata:g', '%s_VALUES=%s' % (compression_key, self.settings.acompression_filter)
+                '-metadata:g', '%s_VALUES=%s' % (compression_key, compression_filter_used)
             ])
 
         for channels, filter_value in downmix_metadata_values.items():

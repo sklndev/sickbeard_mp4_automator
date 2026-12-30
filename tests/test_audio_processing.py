@@ -135,6 +135,9 @@ def make_settings(**overrides):
         vforcefilter=False,
         telecine_detection=False,
         telecine_filter='',
+        dialog_compression=False,
+        dialog_filter='',
+        dialog_mix_filter='',
         vprofile=[],
         preset=None,
         codec_params=None,
@@ -848,6 +851,51 @@ class TestCompressionFileMetadata(unittest.TestCase):
         self.assertNotIn('COMPRESSION_', postopts)
         for track in audio:
             self.assertNotIn(FAKE_COMPAND_FILTER, track.get('filter') or '')
+
+
+class TestDialogCompression(unittest.TestCase):
+
+    PAN = 'pan=stereo|FL<FC+0.6*FL|FR<FC+0.6*FR'
+    DIALOG = 'acompressor=ratio=2'
+
+    def _run(self, channels=6, metadata=None, **overrides):
+        settings = make_settings(**dict(dict(acompression=True, loudnorm=True, maxchannels=2,
+                                             dialog_compression=True, dialog_filter=self.DIALOG,
+                                             afilterchannels={6: {2: self.PAN}}), **overrides))
+        mp, _ = make_processor(settings)
+        info = make_media_info(make_video_stream(), make_audio_stream(channels=channels, metadata=metadata))
+        with patch.object(mp, 'getLoudNormFilter', return_value=FAKE_LOUDNORM_FILTER):
+            options, _, postopts, _, _ = mp.generateOptions('/tmp/test.mkv', info=info)
+        return options['audio'][0], ' '.join(str(x) for x in postopts)
+
+    def test_center_then_downmix_then_loudnorm(self):
+        track, postopts = self._run()
+        f = track['filter']
+        self.assertIn('[FC]%s[c]' % self.DIALOG, f)
+        self.assertLess(f.index(self.DIALOG), f.index(self.PAN))
+        self.assertLess(f.index(self.PAN), f.index(FAKE_LOUDNORM_FILTER))
+        self.assertNotIn(FAKE_COMPAND_FILTER, f)
+        self.assertIn('dialog only: ' + self.DIALOG, postopts)
+
+    def test_mix_filter_runs_between_downmix_and_loudnorm(self):
+        f = self._run(dialog_mix_filter='alimiter')[0]['filter']
+        self.assertLess(f.index(self.PAN), f.index('alimiter'))
+        self.assertLess(f.index('alimiter'), f.index(FAKE_LOUDNORM_FILTER))
+
+    def test_stereo_source_uses_normal_compression(self):
+        f = self._run(channels=2)[0]['filter']
+        self.assertIn(FAKE_COMPAND_FILTER, f)
+        self.assertNotIn('channelsplit', f)
+
+    def test_disabled_uses_normal_compression(self):
+        f = self._run(dialog_compression=False)[0]['filter']
+        self.assertIn(FAKE_COMPAND_FILTER, f)
+        self.assertNotIn('channelsplit', f)
+
+    def test_already_compressed_is_left_alone(self):
+        track, postopts = self._run(metadata={'compand': '1'})
+        self.assertNotIn('channelsplit', track['filter'])
+        self.assertNotIn('COMPRESSION_', postopts)
 
 
 if __name__ == '__main__':
