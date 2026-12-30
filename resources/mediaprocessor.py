@@ -167,18 +167,18 @@ class MediaProcessor:
                     return None
 
                 try:
-                    self.log.info("Output Data")
-                    self.log.info(json.dumps(options, sort_keys=False, indent=4))
-                    self.log.info("Preopts")
-                    self.log.info(json.dumps(preopts, sort_keys=False, indent=4))
-                    self.log.info("Postopts")
-                    self.log.info(json.dumps(postopts, sort_keys=False, indent=4))
+                    self.log.debug("Output Data")
+                    self.log.debug(json.dumps(options, sort_keys=False, indent=4))
+                    self.log.debug("Preopts")
+                    self.log.debug(json.dumps(preopts, sort_keys=False, indent=4))
+                    self.log.debug("Postopts")
+                    self.log.debug(json.dumps(postopts, sort_keys=False, indent=4))
                     if not self.settings.embedsubs:
-                        self.log.info("Subtitle Extracts")
-                        self.log.info(json.dumps(ripsubopts, sort_keys=False, indent=4))
+                        self.log.debug("Subtitle Extracts")
+                        self.log.debug(json.dumps(ripsubopts, sort_keys=False, indent=4))
                     if self.settings.downloadsubs:
-                        self.log.info("Downloaded Subtitles")
-                        self.log.info(json.dumps(downloaded_subs, sort_keys=False, indent=4))
+                        self.log.debug("Downloaded Subtitles")
+                        self.log.debug(json.dumps(downloaded_subs, sort_keys=False, indent=4))
                 except KeyboardInterrupt:
                     raise
                 except:
@@ -826,8 +826,8 @@ class MediaProcessor:
         awl, swl = self.safeLanguage(info, tagdata)
 
         try:
-            self.log.info("Input Data")
-            self.log.info(json.dumps(info.json, sort_keys=False, indent=4))
+            self.log.debug("Input Data")
+            self.log.debug(json.dumps(info.json, sort_keys=False, indent=4))
         except:
             self.log.exception("Unable to print input file data")
 
@@ -1963,8 +1963,8 @@ class MediaProcessor:
                 self.log.debug(["%d->%d" % (output.index(x), sort.index(x)) for x in output])
                 output = sort
 
-        self.log.info("Final sorting:")
-        self.log.info(["%d->%d" % (streams.index(x), output.index(x)) for x in streams])
+        self.log.debug("Final sorting:")
+        self.log.debug(["%d->%d" % (streams.index(x), output.index(x)) for x in streams])
         return output
 
     # Generate filter string to burn subtitles
@@ -2579,10 +2579,10 @@ class MediaProcessor:
             return None, inputfile
 
         _, cmds = next(conv)
-        self.log.info("FFmpeg command:")
-        self.log.info("======================")
-        self.log.info(self.printableFFMPEGCommand(cmds))
-        self.log.info("======================")
+        self.log.debug("FFmpeg command:")
+        self.log.debug("======================")
+        self.log.debug(self.printableFFMPEGCommand(cmds))
+        self.log.debug("======================")
 
         try:
             timecode = 0
