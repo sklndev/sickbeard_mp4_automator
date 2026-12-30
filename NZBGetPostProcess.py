@@ -245,7 +245,10 @@ if 'NZBOP_SCRIPTDIR' in os.environ and not os.environ['NZBOP_VERSION'][0:5] < '1
         sys.exit(POSTPROCESS_SUCCESS)
     elif (sonarrcat.startswith(category)):
         #DEBUG#print "Sonarr Processing Activated"
-        success = sonarr.processEpisode(path, settings, True, importMode="Move", pathMapping=path_mapping)
+        # Sonarr tags its NZBGet downloads with a "drone" parameter holding the download ID
+        downloadid = os.environ.get('NZBPR_DRONE') or os.environ.get('NZBPR_drone')
+        log.info("Sonarr download ID: %s." % (downloadid or "none, Sonarr will match on the folder name"))
+        success = sonarr.processEpisode(path, settings, True, importMode="Move", pathMapping=path_mapping, downloadClientId=downloadid)
         if success:
             sys.exit(POSTPROCESS_SUCCESS)
         else:

@@ -4,7 +4,7 @@ import logging
 import time
 
 
-def processEpisode(dirName, settings, nzbGet=False, importMode=None, logger=None, pathMapping={}):
+def processEpisode(dirName, settings, nzbGet=False, importMode=None, logger=None, pathMapping={}, downloadClientId=None):
 
     if nzbGet:
         errorprefix = "[ERROR] "
@@ -56,6 +56,9 @@ def processEpisode(dirName, settings, nzbGet=False, importMode=None, logger=None
     payload = {'name': 'DownloadedEpisodesScan', 'path': dirName}
     if importMode:
         payload["importMode"] = importMode
+    if downloadClientId:
+        # Lets Sonarr match the folder to the release it grabbed instead of guessing from the name
+        payload["downloadClientId"] = downloadClientId
     headers = {
         'X-Api-Key': apikey,
         'User-Agent': "SMA - autoprocess/sonarr"
