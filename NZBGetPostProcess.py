@@ -96,9 +96,16 @@ log = getLogger("NZBGetPostProcess", MP4folder)
 shouldConvert = (os.environ['NZBPO_SHOULDCONVERT'].lower() in ("yes", "true", "t", "1"))
 
 
+PROGRESS_STEP = 1
+last_step = None
+
+
 def progressOutput(timecode, debug):
-    log.info(timecode)
-    log.debug(debug)
+    global last_step
+    step = min(int(timecode), 100) // PROGRESS_STEP * PROGRESS_STEP
+    if step != last_step:
+        last_step = step
+        log.info("Converting: %d%%" % step)
 
 
 if 'NZBOP_SCRIPTDIR' in os.environ and not os.environ['NZBOP_VERSION'][0:5] < '11.0':
