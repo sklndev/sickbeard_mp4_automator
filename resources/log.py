@@ -151,3 +151,32 @@ def rotator(source, dest):
                 open(source, 'w').close()
             except Exception as e:
                 print("Error rotating logfiles: %s." % (e))
+
+
+def _fileLogTargets():
+    # root, plus any of the script loggers that don't propagate to it
+    return [None] + [n for n in ("NZBGetPostProcess", "MANUAL") if not logging.getLogger(n).propagate]
+
+
+def addFileLog(inputfile, settings):
+    """Also write this run's log next to the media file, as <name>.sma.log"""
+    if not getattr(settings, 'per_file_log', False) or not inputfile:
+        return None
+    try:
+        handler = logging.FileHandler(os.path.splitext(inputfile)[0] + ".sma.log", encoding="utf-8")
+    except OSError as e:
+        logging.getLogger(__name__).warning("Unable to create per file log: %s." % e)
+        return None
+    # INFO only, debug output includes API keys
+    handler.setLevel(logging.INFO)
+    handler.setFormatter(logging.Formatter(defaults['formatter_simpleFormatter']['format'], defaults['formatter_simpleFormatter']['datefmt']))
+    for name in _fileLogTargets():
+        logging.getLogger(name).addHandler(handler)
+    return handler
+
+
+def removeFileLog(handler):
+    if handler:
+        for name in _fileLogTargets():
+            logging.getLogger(name).removeHandler(handler)
+        handler.close()

@@ -11,7 +11,7 @@ import enum
 import json
 import logging
 import tmdbsimple as tmdb
-from resources.log import getLogger
+from resources.log import getLogger, addFileLog, removeFileLog
 from resources.readsettings import ReadSettings
 from resources.mediaprocessor import MediaProcessor
 from resources.metadata import Metadata, MediaType
@@ -264,70 +264,74 @@ def processFile(inputfile, mp, info=None, relativePath=None, silent=False, tag=T
         log.debug("Invalid file %s." % inputfile)
         return
 
-    language = mp.settings.taglanguage or None
-    tagdata = getInfo(inputfile, mp.settings, silent=silent, tag=tag or tagOnly, tmdbid=tmdbid, tvdbid=tvdbid, imdbid=imdbid, season=season, episode=episode, language=language, original=original)
+    filelog = addFileLog(inputfile, mp.settings)
+    try:
+        language = mp.settings.taglanguage or None
+        tagdata = getInfo(inputfile, mp.settings, silent=silent, tag=tag or tagOnly, tmdbid=tmdbid, tvdbid=tvdbid, imdbid=imdbid, season=season, episode=episode, language=language, original=original)
 
-    if optionsOnly:
-        displayOptions(inputfile, mp.settings, tagdata)
-        return
+        if optionsOnly:
+            displayOptions(inputfile, mp.settings, tagdata)
+            return
 
-    if not tagdata:
-        log.info("Processing file %s" % inputfile)
-    elif tagdata.mediatype == MediaType.Movie:
-        log.info("Processing %s" % (tagdata.title))
-    elif tagdata.mediatype == MediaType.TV:
-        log.info("Processing %s Season %02d Episode %02d - %s" % (tagdata.showname, int(tagdata.season), int(tagdata.episode), tagdata.title))
+        if not tagdata:
+            log.info("Processing file %s" % inputfile)
+        elif tagdata.mediatype == MediaType.Movie:
+            log.info("Processing %s" % (tagdata.title))
+        elif tagdata.mediatype == MediaType.TV:
+            log.info("Processing %s Season %02d Episode %02d - %s" % (tagdata.showname, int(tagdata.season), int(tagdata.episode), tagdata.title))
 
-    if tagOnly:
-        if tagdata:
-            try:
-                tagdata.writeTags(inputfile, inputfile, mp.converter, mp.settings.artwork, mp.settings.thumbnail, cues_to_front=(os.path.splitext(inputfile)[1].lower() in ['.mkv'] and mp.settings.relocate_moov))
-                if mp.settings.relocate_moov:
-                    mp.QTFS(inputfile)
-            except KeyboardInterrupt:
-                raise
-            except:
-                log.exception("There was an error tagging the file")
-        return
-
-    output = mp.process(inputfile, True, info=info, original=original, tagdata=tagdata)
-    if output:
-        if not language:
-            language = mp.getDefaultAudioLanguage(output["options"]) or None
-            if language and tagdata:
-                tagdata = Metadata(tagdata.mediatype, tmdbid=tagdata.tmdbid, imdbid=tagdata.imdbid, tvdbid=tagdata.tvdbid, season=tagdata.season, episode=tagdata.episode, original=original, language=language, logger=log)
-        log.debug("Tag language setting is %s, using language %s for tagging." % (mp.settings.taglanguage or None, language))
-        tagfailed = False
-        if tagdata:
-            try:
-                tagdata.writeTags(output['output'], inputfile, mp.converter, mp.settings.artwork, mp.settings.thumbnail, width=output['x'], height=output['y'], cues_to_front=output['cues_to_front'])
-            except KeyboardInterrupt:
-                raise
-            except:
-                log.exception("There was an error tagging the file")
-                tagfailed = True
-        if mp.settings.relocate_moov and not tagfailed:
-            mp.QTFS(output['output'])
-
-        # Reverse Ouput
-        output['output'] = mp.restoreFromOutput(inputfile, output['output'])
-        for i, sub in enumerate(output['external_subs']):
-            output['external_subs'][i] = mp.restoreFromOutput(inputfile, sub)
-
-        output_files = mp.replicate(output['output'], relativePath=relativePath)
-        print(json.dumps(output, indent=4))
-        for sub in [x for x in output['external_subs'] if os.path.exists(x)]:
-            output_files.extend(mp.replicate(sub, relativePath=relativePath))
-        for file in output_files:
-            mp.setPermissions(file)
-        if mp.settings.postprocess:
+        if tagOnly:
             if tagdata:
-                mp.post(output_files, tagdata.mediatype, tmdbid=tagdata.tmdbid, season=tagdata.season, episode=tagdata.episode)
-            else:
-                mp.post(output_files, mediatype, tmdbid=tmdbid, season=season, episode=episode)
-        addtoProcessedArchive(output_files + [output['input']] if not output['input_deleted'] else output_files, processedList, processedArchive)
-    else:
-        log.error("There was an error processing file %s, no output data received" % inputfile)
+                try:
+                    tagdata.writeTags(inputfile, inputfile, mp.converter, mp.settings.artwork, mp.settings.thumbnail, cues_to_front=(os.path.splitext(inputfile)[1].lower() in ['.mkv'] and mp.settings.relocate_moov))
+                    if mp.settings.relocate_moov:
+                        mp.QTFS(inputfile)
+                except KeyboardInterrupt:
+                    raise
+                except:
+                    log.exception("There was an error tagging the file")
+            return
+
+        output = mp.process(inputfile, True, info=info, original=original, tagdata=tagdata)
+        if output:
+            if not language:
+                language = mp.getDefaultAudioLanguage(output["options"]) or None
+                if language and tagdata:
+                    tagdata = Metadata(tagdata.mediatype, tmdbid=tagdata.tmdbid, imdbid=tagdata.imdbid, tvdbid=tagdata.tvdbid, season=tagdata.season, episode=tagdata.episode, original=original, language=language, logger=log)
+            log.debug("Tag language setting is %s, using language %s for tagging." % (mp.settings.taglanguage or None, language))
+            tagfailed = False
+            if tagdata:
+                try:
+                    tagdata.writeTags(output['output'], inputfile, mp.converter, mp.settings.artwork, mp.settings.thumbnail, width=output['x'], height=output['y'], cues_to_front=output['cues_to_front'])
+                except KeyboardInterrupt:
+                    raise
+                except:
+                    log.exception("There was an error tagging the file")
+                    tagfailed = True
+            if mp.settings.relocate_moov and not tagfailed:
+                mp.QTFS(output['output'])
+
+            # Reverse Ouput
+            output['output'] = mp.restoreFromOutput(inputfile, output['output'])
+            for i, sub in enumerate(output['external_subs']):
+                output['external_subs'][i] = mp.restoreFromOutput(inputfile, sub)
+
+            output_files = mp.replicate(output['output'], relativePath=relativePath)
+            print(json.dumps(output, indent=4))
+            for sub in [x for x in output['external_subs'] if os.path.exists(x)]:
+                output_files.extend(mp.replicate(sub, relativePath=relativePath))
+            for file in output_files:
+                mp.setPermissions(file)
+            if mp.settings.postprocess:
+                if tagdata:
+                    mp.post(output_files, tagdata.mediatype, tmdbid=tagdata.tmdbid, season=tagdata.season, episode=tagdata.episode)
+                else:
+                    mp.post(output_files, mediatype, tmdbid=tmdbid, season=season, episode=episode)
+            addtoProcessedArchive(output_files + [output['input']] if not output['input_deleted'] else output_files, processedList, processedArchive)
+        else:
+            log.error("There was an error processing file %s, no output data received" % inputfile)
+    finally:
+        removeFileLog(filelog)
 
 
 def walkDir(dir, settings, silent=False, preserveRelative=False, tmdbid=None, imdbid=None, tvdbid=None, tag=True, tagOnly=False, optionsOnly=False, processedList=None, processedArchive=None):

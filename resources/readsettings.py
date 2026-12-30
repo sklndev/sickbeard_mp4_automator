@@ -97,6 +97,7 @@ class ReadSettings:
         'Converter': {
             'ffmpeg': 'ffmpeg' if os.name != 'nt' else 'ffmpeg.exe',
             'ffprobe': 'ffprobe' if os.name != 'nt' else 'ffprobe.exe',
+            'per-file-log': False,
             'threads': 0,
             'hwaccels': '',
             'hwaccel-decoders': '',
@@ -513,6 +514,7 @@ class ReadSettings:
         self.ffmpeg = config.getpath(section, 'ffmpeg', vars=os.environ)
         self.ffprobe = config.getpath(section, 'ffprobe', vars=os.environ)
         self.threads = config.getint(section, 'threads')
+        self.per_file_log = config.getboolean(section, 'per-file-log')
         self.hwaccels = config.getlist(section, 'hwaccels')
         self.hwaccel_decoders = config.getlist(section, "hwaccel-decoders")
         self.hwdevices = config.getdict(section, "hwdevices", lower=False, replace=[])

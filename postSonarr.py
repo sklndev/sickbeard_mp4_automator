@@ -4,7 +4,7 @@ import sys
 import requests
 import time
 import shutil
-from resources.log import getLogger
+from resources.log import getLogger, addFileLog
 from resources.readsettings import ReadSettings
 from resources.metadata import MediaType
 from resources.mediaprocessor import MediaProcessor
@@ -222,6 +222,9 @@ try:
             inputfile = renameFile(inputfile, log)
         except:
             log.exception("Error renaming inputfile.")
+
+    addFileLog(inputfile, settings)
+    log.info("postSonarr processing %s." % inputfile)
 
     success = mp.fullprocess(inputfile, MediaType.TV, tvdbid=tvdb_id, imdbid=imdb_id, season=season, episode=episode, original=original, post=False)
 

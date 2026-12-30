@@ -82,7 +82,7 @@ sys.path.insert(0, MP4folder)
 try:
     from resources.readsettings import ReadSettings
     from resources.mediaprocessor import MediaProcessor
-    from resources.log import getLogger
+    from resources.log import getLogger, addFileLog, removeFileLog
     from autoprocess import autoProcessTV, autoProcessTVSR, sonarr, radarr, whisparr
 except ImportError:
     print("[ERROR] Wrong path to sickbeard_mp4_automator: " + os.environ['NZBPO_MP4_FOLDER'])
@@ -193,6 +193,7 @@ if 'NZBOP_SCRIPTDIR' in os.environ and not os.environ['NZBOP_VERSION'][0:5] < '1
 
     # All checks done, now launching the script.
     settings = ReadSettings(MP4folder)
+    processed = []
 
     if shouldConvert:
         if output_dir:
@@ -205,6 +206,8 @@ if 'NZBOP_SCRIPTDIR' in os.environ and not os.environ['NZBOP_VERSION'][0:5] < '1
                 #DEBUG#print inputfile
                 info = mp.isValidSource(inputfile)
                 if info and inputfile not in ignore:
+                    processed.append(inputfile)
+                    filelog = addFileLog(inputfile, settings)
                     log.info("Processing file %s." % inputfile)
                     try:
                         output = mp.process(inputfile, info=info, reportProgress=True, progressOutput=progressOutput)
@@ -215,6 +218,8 @@ if 'NZBOP_SCRIPTDIR' in os.environ and not os.environ['NZBOP_VERSION'][0:5] < '1
                             log.error("Converting file failed %s." % inputfile)
                     except:
                         log.exception("File processing failed.")
+                    finally:
+                        removeFileLog(filelog)
                 else:
                     log.debug("Ignoring file %s." % inputfile)
         if len(ignore) < 1:
@@ -222,6 +227,11 @@ if 'NZBOP_SCRIPTDIR' in os.environ and not os.environ['NZBOP_VERSION'][0:5] < '1
             sys.exit(POSTPROCESS_ERROR)
         if settings.output_dir:
             path = settings.output_dir
+    # Include the hand off to Sonarr/Radarr in each file's log
+    for inputfile in processed:
+        addFileLog(inputfile, settings)
+    log.info("SMA processing finished, handing off directory %s for category %s." % (path, category))
+
     if (sickbeardcat.startswith(category)):
         #DEBUG#print "Sickbeard Processing Activated"
         autoProcessTV.processEpisode(path, settings, nzb, pathMapping=path_mapping)
